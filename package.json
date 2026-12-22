@@ -9,7 +9,8 @@
     "start": "next start",
     "check:plateau": "node scripts/check-plateau.ts",
     "check:ideas": "node scripts/check-ideas.ts",
-    "check:reader": "node scripts/check-reader.ts"
+    "check:reader": "node scripts/check-reader.ts",
+    "check:ai": "node --env-file=.env.local scripts/check-ai.ts"
   },
   "engines": {
     "node": ">=22"

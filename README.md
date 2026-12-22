@@ -22,7 +22,7 @@ The other 1,846 teams are simulated. Your rank comes from a fixed table in `lib/
 
 It translates an idea in plain words into one experiment from a checked set of 23: new columns, model blends, encodings, settings and data cleaning (`lib/ops.ts`). It isn't told what the patterns are, it is instructed not to hint, and it never sees or sets a score. Ideas that are too vague get a question back and cost no hours.
 
-If no AI model is reachable, a keyword matcher takes over and the game says so on screen.
+The reader is Gemini 3.5 Flash-Lite. If it fails or takes over three seconds, Gemini 3.1 Flash-Lite is asked too and the first good answer wins. If neither answers, a keyword matcher takes over and the game says so on screen.
 
 ## Run it
 
@@ -31,7 +31,7 @@ npm install
 npm run dev
 ```
 
-Set `GEMINI_API_KEY` to turn the AI on. For any other OpenAI-compatible provider, set `AI_API_KEY`, `AI_BASE_URL` and `AI_MODEL`.
+Set `GEMINI_API_KEY` to turn the AI on (`GEMINI_API_KEY_SPARE` is used only if the first key is rejected), and `npm run check:ai` to test how it reads ideas.
 
 ## Known limits
 

@@ -22,7 +22,11 @@ export const featureSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("relative"), column: numeric, by }),
   z.object({
     op: z.literal("combine"),
-    terms: z.array(z.object({ column: numeric, weight: z.number().min(-100).max(100) })).min(2).max(5),
+    terms: z.array(z.object({ column: numeric, weight: z.number().min(-100).max(100) })).min(2).max(5)
+      // One fixed order, so the same sum written two ways counts as the same idea.
+      .transform((terms) =>
+        terms.sort((a, b) => Number(a.weight < 0) - Number(b.weight < 0) || Math.abs(a.weight) - Math.abs(b.weight) || a.column.localeCompare(b.column)),
+      ),
   }),
   z.object({ op: z.literal("ratio"), top: numeric, bottom: numeric }),
   z.object({ op: z.literal("product"), a: numeric, b: numeric }),
