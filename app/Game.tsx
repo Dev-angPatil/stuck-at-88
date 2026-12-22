@@ -3,12 +3,12 @@ import { useMemo, useRef, useState } from "react";
 import { makeData, N_TRAIN } from "../lib/data.ts";
 import { DECK, type Card } from "../lib/deck.ts";
 import {
-  CALLS, fmt, fmtDelta, HINT_HOURS, HOURS, hoursText, IDEA_HOURS, levelOf, nextHint, PATTERNS, rankOf, RUSH,
+  CALLS, fmt, fmtDelta, HINT_HOURS, HOURS, hoursText, IDEA_HOURS, levelOf, nextHint, PAST_WALL, PATTERNS, rankOf, RUSH,
   SETTINGS_HOURS, TARGET, TEAMS, WALL_AT, type Call,
 } from "../lib/game.ts";
-import { applyIdea, START, type Config } from "../lib/model.ts";
+import { applyIdea, configKey, MIN_ROWS, rowsKept, START, type Config } from "../lib/model.ts";
 import { describe, isFeature, toCode, type Idea } from "../lib/ops.ts";
-import type { TheoryResponse } from "../lib/theory.ts";
+import { currentOf, type TheoryResponse } from "../lib/theory.ts";
 import Errors from "./Errors.tsx";
 import Mountain, { SLIP_MS, TUMBLE_MS } from "./Mountain.tsx";
 import RunCard, { playTime, type Run } from "./RunCard.tsx";
@@ -64,6 +64,8 @@ export default function Game() {
   const [ending, setEnding] = useState<Ending | null>(null);
   const [final, setFinal] = useState(false);
   const runs = useRef(0);
+  /** Every setup trained so far and its score. Training is repeatable, so nobody should pay twice. */
+  const tried = useRef(new Map<string, number>());
   const box = useRef<HTMLTextAreaElement>(null);
   const desk = useRef<HTMLDivElement>(null);
 
@@ -106,6 +108,7 @@ export default function Game() {
     }
     // Let the curve finish drawing, then hold for a beat before the score lands.
     await wait(Math.max(0, playTime(points) - (performance.now() - began)) + 350);
+    tried.current.set(configKey(a.trial), out.score);
     const delta = out.score - best;
     const kept = delta > 0;
     const hours = a.hours - (a.call && a.call === levelOf(delta) ? 1 : 0);
@@ -122,7 +125,7 @@ export default function Game() {
       setCfg(a.trial);
       setGuesses(out.guesses);
       setLeans(out.leans);
-    } else {
+    } else if (delta < 0) {
       await wait(SLIP_MS);
       setHeading(best);
     }
@@ -134,6 +137,23 @@ export default function Game() {
   async function rush() {
     const m = RUSH[stage];
     if (await attempt({ kind: "rush", name: m.name, code: m.code, trial: m.next(cfg), hours: m.hours })) setStage((s) => s + 1);
+  }
+
+  /** Turn an idea down before it costs anything. */
+  function refuse(why: string) {
+    setNote(`${why} No hours spent.`);
+    setBusy(false);
+  }
+  const triedText = (trial: Config) => {
+    const score = tried.current.get(configKey(trial));
+    return score === undefined ? undefined : `You already trained exactly that, and it scored ${fmt(score)}.`;
+  };
+
+  function trySettings(next: Config) {
+    const again = triedText(next);
+    if (again) return refuse(again);
+    setNote("");
+    attempt({ kind: "model", name: "New settings", code: settingsCode(next), trial: next, hours: SETTINGS_HOURS });
   }
 
   async function runIdea(call: Call) {
@@ -151,7 +171,7 @@ export default function Game() {
         const res = await fetch("/api/theory", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ theory: said, evidence }),
+          body: JSON.stringify({ theory: said, evidence, current: currentOf(cfg) }),
         });
         if (!res.ok) throw new Error(String(res.status));
         const reading: TheoryResponse = await res.json();
@@ -171,12 +191,15 @@ export default function Game() {
     }
     const name = describe(idea);
     const trial = applyIdea(cfg, idea);
-    const dup = isFeature(idea) ? cfg.ops.some((o) => describe(o) === name) : JSON.stringify(trial) === JSON.stringify(cfg);
-    if (dup) {
-      setNote(`Your model already has that: ${name}. No hours spent.`);
-      setBusy(false);
-      return;
+    const dup = isFeature(idea) ? cfg.ops.some((o) => describe(o) === name) : configKey(trial) === configKey(cfg);
+    if (dup) return refuse(`Your model already has that: ${name}.`);
+    if (idea.op === "keep_rows") {
+      const n = rowsKept(rows, trial);
+      if (n < MIN_ROWS) return refuse(`Only ${n} training orders fit that, and a model needs at least ${MIN_ROWS}.`);
+      if (n === rowsKept(rows, cfg)) return refuse("Every order you train on already fits that, so nothing would change.");
     }
+    const again = triedText(trial);
+    if (again) return refuse(again);
     setNote("");
     if (card) setDeck((d) => d.filter((c) => c.id !== card.id));
     setText("");
@@ -222,6 +245,7 @@ export default function Game() {
   }
 
   function restart() {
+    tried.current.clear();
     setCfg(START);
     setBest(0.5);
     setBestCv(0.5);
@@ -338,9 +362,7 @@ export default function Game() {
                 cfg={cfg}
                 leans={leans}
                 disabled={busy || left < SETTINGS_HOURS}
-                onTrain={(next) =>
-                  attempt({ kind: "model", name: "New settings", code: settingsCode(next), trial: next, hours: SETTINGS_HOURS })
-                }
+                onTrain={trySettings}
               />
             )}
             {view === "forum" && (
@@ -413,11 +435,11 @@ export default function Game() {
             <div className="ask">
               <label htmlFor="idea">What is the model missing?</label>
               <p className="patterns" title={PATTERNS.map((p) => (cfg.ops.some(p.found) ? p.name : "Still hidden")).join(", ")}>
-                Patterns found
+                <span className="word">Patterns found</span>
                 {PATTERNS.map((p, i) => (
                   <i key={i} className={cfg.ops.some(p.found) ? "found" : ""} />
                 ))}
-                <span className="sr">{PATTERNS.filter((p) => cfg.ops.some(p.found)).length} of 3</span>
+                <span className="sr">{PATTERNS.filter((p) => cfg.ops.some(p.found)).length} of 3 patterns found</span>
               </p>
             </div>
             {evidence.length > 0 && (
@@ -476,7 +498,13 @@ const isDay = (used: number) => {
 };
 
 const settingsCode = (c: Config) =>
-  `LGBMClassifier(learning_rate=${c.rate}, n_estimators=${c.trees}, max_depth=${c.depth},\n  subsample=${c.subsample}, min_child_samples=${c.minChild}, reg_lambda=${c.l2})`;
+  [
+    `model = LGBMClassifier(learning_rate=${c.rate}, n_estimators=${c.trees}, max_depth=${c.depth},\n  subsample=${c.subsample}, min_child_samples=${c.minChild}, reg_lambda=${c.l2})`,
+    c.earlyStop && toCode({ op: "early_stopping" }),
+    c.seeds > 1 && toCode({ op: "average_seeds", copies: c.seeds }),
+  ]
+    .filter(Boolean)
+    .join("\n");
 
 function End({
   ending,
@@ -494,6 +522,7 @@ function End({
   const { publicScore, privateScore, cv } = ending;
   const won = privateScore >= TARGET;
   const fell = !won && publicScore >= TARGET;
+  const past = !won && !fell && privateScore >= PAST_WALL;
   const total = (kind: Entry["kind"]) => {
     const of = log.filter((l) => l.kind === kind);
     return { hours: of.reduce((s, l) => s + l.hours, 0), gain: of.filter((l) => l.kept).reduce((s, l) => s + l.delta, 0) };
@@ -503,10 +532,10 @@ function End({
   const called = log.filter((l) => l.call);
   const right = called.filter((l) => l.call === levelOf(l.delta)).length;
   const found = PATTERNS.filter((p) => ops.some(p.found)).length;
-  const slips = log.filter((l) => !l.kept).length;
+  const slips = log.filter((l) => l.delta < 0).length;
   return (
     <div className="end">
-      <h1>{won ? "You broke through" : fell ? "You fell off the top 5" : "Stuck at 0.88"}</h1>
+      <h1>{won ? "You broke through" : fell ? "You fell off the top 5" : past ? "Past 0.88, short of the top 5" : "Stuck at 0.88"}</h1>
       <p className="lede">
         {won
           ? `The private leaderboard agrees: ${fmt(privateScore)}, rank ${rankOf(privateScore)}.`
@@ -549,7 +578,11 @@ function End({
         {slips > 0 && ` You slipped ${slips === 1 ? "once" : `${slips} times`}.`}{" "}
         {won
           ? "Next time you’re stuck in a real competition, plot your errors by every column before you tune anything."
-          : "The model wasn’t too small. It was missing something you could see in its mistakes."}
+          : fell
+            ? "The public score is a small sample. When it disagrees with cross-validation, believe cross-validation."
+            : past && found < PATTERNS.length
+              ? `Ideas about the data got you past the wall. ${PATTERNS.length - found === 1 ? "One more pattern was" : "More patterns were"} waiting in its mistakes.`
+              : "The model wasn’t too small. It was missing something you could see in its mistakes."}
       </p>
       <button className="go" onClick={onRestart}>
         <span>Climb again</span>

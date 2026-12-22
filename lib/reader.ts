@@ -1,7 +1,7 @@
 // Turns an idea into one experiment with a language model.
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, generateText } from "ai";
-import { readingSchema, type Reading } from "./theory.ts";
+import { readingSchema, type Current, type Reading } from "./theory.ts";
 
 // Free-tier limits are counted per model, so a second model is a real second allowance.
 const MODELS = (process.env.AI_MODELS ?? "gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",");
@@ -17,7 +17,7 @@ export const online = providers.length > 0;
 const keyRejected = (e: unknown) =>
   APICallError.isInstance(e) && (e.statusCode === 401 || e.statusCode === 403 || /\bkey\b/i.test(e.responseBody ?? ""));
 
-const INSTRUCTIONS = `You turn a data scientist's plain-language idea into exactly one experiment on a model that predicts whether a food order arrives late. The metric is AUC. The model is currently gradient-boosted trees.
+const INSTRUCTIONS = `You turn a data scientist's plain-language idea into exactly one experiment on a model that predicts whether a food order arrives late. The metric is AUC. The model starts as gradient-boosted trees, and "current" says how it is set up now.
 
 Columns:
 - day: integer 1 to 84, days since the data starts. No weekday column exists. Day 1 is a Monday.
@@ -61,6 +61,7 @@ Experiments that change the training:
 Rules:
 - Build what the player described. Never add an idea they did not have, and never hint at a better one.
 - Map a named technique to its closest experiment and say so in reply. If nothing is close, or it needs outside data, set testable to false and say plainly that it can't be tried here.
+- When an idea is relative ("shallower", "slower", "more trees", "stronger penalty"), start from the value in current and move clearly in the direction asked, inside the allowed range. Never return the value it already has. If it is already at the limit, set testable to false and say so.
 - When an idea says the promised time is too short, unrealistic or doesn't fit the trip, compare minutes needed with minutes promised using combine, never ratio: prep weight 1, distance weight 3 (minutes per km, unless they give a speed), promised weight -1.
 - When an idea is about a day of the week or weekends, use cycle on day with period 7.
 - When an idea is about how busy a rider is on a day, use count by rider and day.
@@ -124,8 +125,8 @@ function race(prompt: string, models: string[]): Promise<Reading> {
 // Players type the same ideas, so remember the answers.
 const seen = new Map<string, Reading>();
 
-export async function readWithAI(theory: string, evidence: string[], models = MODELS): Promise<Reading> {
-  const prompt = JSON.stringify({ idea: theory, evidence });
+export async function readWithAI(theory: string, evidence: string[], current: Current, models = MODELS): Promise<Reading> {
+  const prompt = JSON.stringify({ idea: theory, evidence, current });
   const id = prompt.toLowerCase();
   const known = seen.get(id);
   if (known) return known;

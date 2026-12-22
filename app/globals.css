@@ -178,13 +178,35 @@ blockquote { margin: 16px 0 0; font-size: 19px; line-height: 1.4; }
 @media (max-width: 1240px) {
   .run { grid-template-columns: minmax(0, 1fr) 190px; }
 }
-/* Short laptop screens: the panel scrolls, the idea box stays put */
+/* Narrow laptops: the panel needs the room more than the mountain does */
+@media (max-width: 1100px) and (min-width: 861px) {
+  .game { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); }
+  .views { gap: 18px; }
+  .calls span { flex-basis: 100%; }
+}
+/* Short laptop screens: the panel scrolls, the idea box stays put, and the chart fits above it */
 @media (max-height: 820px) and (min-width: 861px) {
   .desk.split { display: block; overflow: hidden auto; }
-  .desk.split > header { padding-top: 16px; }
-  .body { overflow: visible; }
-  .run { min-height: 176px; }
-  .composer { position: sticky; bottom: 0; padding-block: 10px 12px; }
+  .desk.split > header { padding-top: 14px; }
+  .desk.split .run { min-height: 142px; }
+  .desk.split .run h2 { font-size: 20px; }
+  .desk.split .run pre { margin: 6px 0; padding-block: 5px; white-space: pre; overflow-x: auto; scrollbar-width: thin; }
+  .desk.split .score { gap: 12px; }
+  .desk.split .score strong { font-size: 28px; }
+  .desk.split .score span { font-size: 14px; white-space: nowrap; }
+  .desk.split .run p { font-size: 15px; }
+  .desk.split .curve svg { height: 84px; }
+  .views { margin-top: 4px; }
+  .views button { padding-block: 6px 7px; }
+  .body { overflow: visible; padding-top: 10px; }
+  .body .quiet { font-size: 15px; }
+  .tabs { margin-top: 4px; }
+  .tabs button { padding: 3px 9px; }
+  .chart { margin-top: 8px; padding-block: 8px 6px; }
+  .chart:not(.grid) svg { max-height: 116px; }
+  .composer { position: sticky; bottom: 0; padding-block: 8px 10px; }
+  .composer textarea { height: 62px; margin-top: 4px; padding-block: 9px; }
+  .calls { margin-top: 6px; }
 }
 @media (max-width: 860px) {
   body { font-size: 16px; }
@@ -203,7 +225,23 @@ blockquote { margin: 16px 0 0; font-size: 19px; line-height: 1.4; }
   .knobs label small { display: none; }
   .knobs .check small { display: inline; }
   .leans li { grid-template-columns: 9em minmax(0, 1fr) 3em; }
+  /* The idea box is the game, so it stays within reach on a phone too */
+  .composer { position: sticky; bottom: 0; padding-block: 8px 10px; }
+  .composer textarea { height: 62px; margin-top: 4px; padding: 7px 11px; line-height: 1.4; }
+  .ask { flex-wrap: nowrap; }
+  .ask label { font-size: 18px; }
+  .patterns .word { display: none; }
+  .calls { gap: 6px; margin-top: 6px; }
+  .calls span { font-size: 14px; line-height: 1.3; }
+  .calls button { padding-block: 8px; font-size: 15px; }
   .hud { inset: 12px auto auto 18px; gap: 26px; }
   .hud dd { font-size: 25px; }
+}
+/* Where space is tight, the idea box starts at one line and grows as you type */
+@media (max-height: 820px), (max-width: 860px) {
+  .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @supports (field-sizing: content) {
+    .composer textarea { field-sizing: content; height: auto; min-height: 46px; max-height: 98px; }
+  }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

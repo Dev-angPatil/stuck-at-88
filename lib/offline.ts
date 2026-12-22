@@ -1,7 +1,8 @@
 // A plain keyword matcher, used only when no AI model is reachable.
 // It understands far less than the AI does, and the screen says so.
 import { NUMERIC, type Column, type Idea, type Numeric } from "./ops.ts";
-import type { Reading } from "./theory.ts";
+import { START } from "./model.ts";
+import { currentOf, type Current, type Reading } from "./theory.ts";
 
 const AREAS = ["Old Town", "Riverside", "Station Road", "Hill View", "Tech Park", "Lakeside", "Market", "University"];
 const WORDS: Record<Column, RegExp> = {
@@ -19,11 +20,13 @@ const WORDS: Record<Column, RegExp> = {
 const yes = (reply: string, experiment: Idea): Reading => ({ testable: true, reply, experiment });
 const no = (reply: string): Reading => ({ testable: false, reply, experiment: null });
 
-export function readOffline(text: string): Reading {
+export function readOffline(text: string, now: Current = currentOf(START)): Reading {
   const t = text.toLowerCase();
   const cols = (Object.keys(WORDS) as Column[]).filter((c) => WORDS[c].test(t));
   const nums = cols.filter((c): c is Numeric => (NUMERIC as readonly string[]).includes(c));
   const figure = Number(t.match(/\d+(\.\d+)?/)?.[0]);
+
+  const moreTrees = Math.min(500, now.trees * 2);
 
   // Models
   const only = /\b(switch|only|instead|replace)\b/.test(t);
@@ -48,16 +51,19 @@ export function readOffline(text: string): Reading {
   if (/(wrong|noisy|bad|dirty|suspicious).{0,12}label|mislabel/.test(t))
     return yes("Dropping the labels the model finds least believable.", { op: "drop_noisy", percent: 5 });
   if (/seed|bagging/.test(t)) return yes("Averaging several copies.", { op: "average_seeds", copies: Math.min(9, Math.max(2, Math.round(figure) || 5)) });
-  if (/regulari|\bl2\b|lambda|overfit/.test(t)) return yes("Turning the L2 penalty up.", { op: "set_params", l2: 20 });
+  if (/regulari|\bl2\b|lambda|overfit/.test(t)) return yes("Turning the L2 penalty up.", { op: "set_params", l2: Math.min(50, Math.max(20, now.l2 * 2)) });
   if (/learning.?rate/.test(t))
     return yes("Changing the learning rate.", {
       op: "set_params",
-      learning_rate: figure >= 0.01 && figure <= 0.5 ? figure : /high|faster|rais|increase|bigger/.test(t) ? 0.2 : 0.04,
-      ...(/more trees/.test(t) ? { trees: 320 } : {}),
+      learning_rate: figure >= 0.01 && figure <= 0.5 ? figure : +(/high|faster|rais|increase|bigger/.test(t) ? Math.min(0.5, now.learning_rate * 2) : Math.max(0.01, now.learning_rate / 2)).toFixed(3),
+      ...(/more trees/.test(t) ? { trees: moreTrees } : {}),
     });
-  if (/shallow/.test(t)) return yes("Shallower trees.", { op: "set_params", depth: 2 });
-  if (/deep|depth/.test(t)) return yes("Changing the tree depth.", { op: "set_params", depth: figure >= 1 && figure <= 8 ? Math.round(figure) : 6 });
-  if (/more trees/.test(t)) return yes("More trees.", { op: "set_params", trees: 320 });
+  if (/shallow/.test(t))
+    return now.depth > 1
+      ? yes("Shallower trees.", { op: "set_params", depth: figure >= 1 && figure < now.depth ? Math.round(figure) : now.depth - 1 })
+      : no("Your trees are already as shallow as they go.");
+  if (/deep|depth/.test(t)) return yes("Changing the tree depth.", { op: "set_params", depth: figure >= 1 && figure <= 8 ? Math.round(figure) : Math.min(8, now.depth + 2) });
+  if (/more trees/.test(t)) return yes("More trees.", { op: "set_params", trees: moreTrees });
   if (/\b(drop|remove|delete|ignore)\b/.test(t) && cols.length) return yes("Taking those columns away.", { op: "drop_columns", columns: cols });
   if (/outlier/.test(t)) return yes("Training without the longest trips.", { op: "keep_rows", column: "distance", min: 0, max: 8 });
 

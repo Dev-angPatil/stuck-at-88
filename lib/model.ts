@@ -43,6 +43,10 @@ export const START: Config = {
   ops: [],
 };
 
+/** Two configurations with the same key train to exactly the same score. */
+export const configKey = (c: Config) =>
+  JSON.stringify({ ...c, mix: Object.entries(c.mix).sort(([a], [b]) => a.localeCompare(b)), drop: [...c.drop].sort() });
+
 /** Build the next configuration from an idea. */
 export function applyIdea(cfg: Config, idea: Idea): Config {
   if (isFeature(idea)) return { ...cfg, ops: [...cfg.ops, idea] };
@@ -489,12 +493,19 @@ function predictOnce(rows: Row[], cfg: Config, fit: number[], y: Vec, o: Options
   return { p: sum, gains: [...by.entries()] };
 }
 
+/** Fewer training orders than this and the game refuses the idea instead of running it. */
+export const MIN_ROWS = 200;
+const keeps = (cfg: Config, r: Row) => cfg.keep.every((k) => r[k.column] >= k.min && r[k.column] <= k.max);
+/** How many training orders are left after every row filter. */
+export const rowsKept = (rows: Row[], cfg: Config) => rows.slice(0, N_TRAIN).filter((r) => keeps(cfg, r)).length;
+
 function predict(rows: Row[], cfg: Config, fitRows: number[], o: Options) {
   // Test labels are blanked, so nothing below can use them by accident.
   const y = Float64Array.from(rows, (r, i) => (i < N_TRAIN ? r.late : 0));
   if (!Object.keys(cfg.mix).length) return { p: new Float64Array(rows.length).fill(0.5), gains: [] };
-  let fit = fitRows.filter((i) => cfg.keep.every((k) => rows[i][k.column] >= k.min && rows[i][k.column] <= k.max));
-  if (fit.length < 200) fit = fitRows;
+  let fit = fitRows.filter((i) => keeps(cfg, rows[i]));
+  // The game checks MIN_ROWS first. A fold holds two thirds of that, so this is only a safety net.
+  if (fit.length < MIN_ROWS / 2) fit = fitRows;
   if (cfg.noisy) {
     const quick: Config = { ...cfg, mix: { trees: 1 }, trees: 60, depth: 3, rate: 0.1, earlyStop: false };
     const miss = new Map<number, number>();
@@ -555,7 +566,7 @@ export function fold(rows: Row[], cfg: Config, k: number, onCurve?: (c: CurvePoi
   const yOut = out.map((i) => rows[i].late);
   const every = Math.max(4, Math.round(cfg.trees / 32));
   const { p } = predict(rows, cfg, fit, {
-    seeds: 1,
+    seeds: cfg.seeds,
     watch: onCurve
       ? (step, z) => {
           if (step % every === 0 || step === 1)

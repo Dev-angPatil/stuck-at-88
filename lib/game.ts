@@ -9,6 +9,8 @@ export const IDEA_HOURS = 3;
 export const SETTINGS_HOURS = 2;
 export const HINT_HOURS = 2;
 export const WALL_AT = 0.87;
+/** No amount of tuning gets a private score this high, so whoever does is past the wall. */
+export const PAST_WALL = 0.88;
 
 /** The first three moves everybody makes. */
 export const RUSH: { name: string; note: string; hours: number; code: string; next: (c: Config) => Config }[] = [

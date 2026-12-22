@@ -19,11 +19,13 @@ function slice(rows: Row[], n: number, tab: Tab, parts: number) {
   if (typeof raw[0] === "string" || values.length <= Math.max(parts, 13) || (tab === "day" && parts > 12)) {
     values.sort((a, b) => (typeof a === "number" ? a - (b as number) : String(a).localeCompare(String(b))));
     const at = new Map(values.map((v, i) => [v, i]));
-    const name = (v: string | number) => (tab === "hour" ? `${v}:00` : tab === "day" ? `Day ${v}` : tab === "items" ? `${v} items` : `${v}${UNIT[tab] ?? ""}`);
+    const name = (v: string | number) => (tab === "hour" ? `${v}:00` : tab === "day" ? `Day ${v}` : tab === "items" ? `${v} ${v === 1 ? "item" : "items"}` : `${v}${UNIT[tab] ?? ""}`);
     return { of: raw.map((v) => at.get(v)!), labels: values.map(name) };
   }
   const sorted = (raw as number[]).slice().sort((a, b) => a - b);
-  const cuts = [...new Set(Array.from({ length: parts - 1 }, (_, k) => sorted[Math.floor(((k + 1) * n) / parts)]))];
+  const cuts = [...new Set(Array.from({ length: parts - 1 }, (_, k) => sorted[Math.floor(((k + 1) * n) / parts)]))]
+    // Most orders have no rain, so the first cuts can all be the lowest value. Nothing sits below that.
+    .filter((c) => c > sorted[0]);
   const of = (raw as number[]).map((v) => cuts.filter((c) => v >= c).length);
   const labels = Array.from({ length: cuts.length + 1 }, (_, g) => {
     const inside = (raw as number[]).filter((_, i) => of[i] === g);
@@ -35,8 +37,14 @@ function slice(rows: Row[], n: number, tab: Tab, parts: number) {
   return { of, labels };
 }
 
+/** Groups smaller than this are left blank. */
+const FEW = 5;
+/** A group with its column named, unless the label already says it. */
+const named = (tab: Tab, label: string) => (tab === "day" || tab === "items" ? label : `${TITLE[tab]} ${label}`);
+
 type Show = "miss" | "rate";
 const phrase = (c: Cell, show: Show, average: number) => {
+  if (c.n < FEW) return `only ${c.n} ${c.n === 1 ? "order" : "orders"}, too few to judge`;
   if (show === "rate") return `late ${Math.round((c.value + average) * 100)}% of the time, ${c.n} orders`;
   const pts = Math.round(Math.abs(c.value) * 100);
   return pts < 1 ? `about right, ${c.n} orders` : `ran late ${pts} points ${c.value > 0 ? "more" : "less"} often than expected, ${c.n} orders`;
@@ -73,7 +81,7 @@ export default function Errors({
     const cells: Cell[] = [];
     for (let y = 0; y < b.labels.length; y++)
       for (let x = 0; x < a.labels.length; x++)
-        cells.push({ label: b.labels[y] ? `${TITLE[tab]} ${a.labels[x]}, ${TITLE[other as Tab].toLowerCase()} ${b.labels[y]}` : a.labels[x], value: 0, n: 0, rows: [], x, y });
+        cells.push({ label: b.labels[y] ? `${named(tab, a.labels[x])}, ${named(other as Tab, b.labels[y]).replace(/^./, (s) => s.toLowerCase())}` : a.labels[x], value: 0, n: 0, rows: [], x, y });
     for (let i = 0; i < miss.length; i++) {
       const c = cells[b.of[i] * a.labels.length + a.of[i]];
       c.value += show === "rate" ? rows[i].late - average : miss[i];
@@ -174,6 +182,7 @@ export default function Errors({
             onMouseLeave={() => setHover(null)}
           >
             {cells.map((c, i) => {
+              if (!c.n) return null;
               const h = Math.max(1.5, (Math.abs(c.value) / top) * (mid - 6));
               const kind = Math.abs(c.value) < 0.05 ? "even" : c.value > 0 ? "late" : "early";
               const x = c.x * sx;
@@ -200,7 +209,7 @@ export default function Errors({
                   {other ? (
                     <>
                       <rect className="hit" x={x} y={y} width={sx} height={sy} />
-                      {c.n >= 5 && <rect x={x + 1} y={y + 1} width={sx - 2} height={sy - 2} fill={shade(c.value)} className="cell" />}
+                      {c.n >= FEW && <rect x={x + 1} y={y + 1} width={sx - 2} height={sy - 2} fill={shade(c.value)} className="cell" />}
                     </>
                   ) : (
                     <>

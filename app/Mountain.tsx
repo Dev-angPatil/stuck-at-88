@@ -187,7 +187,8 @@ export default function Mountain(props: Props) {
         goal = p.heading;
         tied = Boolean(fall?.roped) && goal > shown;
         fall = null;
-        if (goal < shown - 1e-7 && goal > 0.5 && !still && zoom > 0.5) {
+        // Only a score below the best is a fall. After a restart the climber may still be high up when the next score lands.
+        if (goal < p.best - 1e-7 && goal < shown - 1e-7 && !still && zoom > 0.5) {
           const { path, px } = pathDown(shown, goal, canvas.clientWidth, tallNow);
           const roped = !p.final;
           const extra = roped ? Math.max(0, 42 - px) : 0;
@@ -278,7 +279,7 @@ export default function Mountain(props: Props) {
       x0 += z * Math.max(0, wx - (x0 + 0.74 * sx));
       // And follow a long fall down.
       s0 -= z * Math.max(0, s0 + 0.09 * ss - ws);
-      x0 -= z * Math.max(0, x0 + 0.1 * sx - wx);
+      x0 -= z * Math.max(0, x0 + 0.26 * sx - wx);
       const X = (x: number) => ((x - x0) / sx) * W;
       // On short screens, keep the summit clear of the rank and time.
       const tall = H < 520 ? H - 64 : H;
@@ -399,6 +400,8 @@ export default function Mountain(props: Props) {
           g.lineTo(W, y);
           g.stroke();
           if (climberX < 74 && Math.abs(climberY - 18 - y) < 40) continue;
+          // Nor under the "Top 5" label or its line.
+          if (y > Y(TARGET) - 30 && y < Y(TARGET) + 9) continue;
           g.fillStyle = y > edge + 6 ? "rgba(238,243,248,.85)" : `rgba(${label},.82)`;
           g.fillText(v.toFixed(2), 24, y);
         }

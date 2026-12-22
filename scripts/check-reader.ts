@@ -1,6 +1,8 @@
 // The offline reader should understand the things people actually type.
 import { describe } from "../lib/ops.ts";
+import { applyIdea, START } from "../lib/model.ts";
 import { readOffline } from "../lib/offline.ts";
+import { currentOf } from "../lib/theory.ts";
 
 const cases: [string, string | null][] = [
   ["weekends are worse", "cycle"],
@@ -28,5 +30,16 @@ for (const [text, want] of cases) {
   const got = r.experiment?.op ?? null;
   if (got !== want) bad++;
   console.log(got === want ? "ok  " : "BAD ", text.padEnd(52), r.experiment ? describe(r.experiment) : r.reply);
+}
+// Relative ideas start from the current settings.
+const deep = { ...START, depth: 7, trees: 320 };
+for (const [text, ok] of [
+  ["make the trees shallower", (d: number) => d < 7],
+  ["go deeper", (d: number) => d > 7],
+] as const) {
+  const r = readOffline(text, currentOf(deep));
+  const good = r.experiment !== null && ok(applyIdea(deep, r.experiment).depth);
+  if (!good) bad++;
+  console.log(good ? "ok  " : "BAD ", `${text} (from depth 7)`.padEnd(52), r.experiment ? describe(r.experiment) : r.reply);
 }
 process.exit(bad ? 1 : 0);
