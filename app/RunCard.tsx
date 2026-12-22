@@ -85,7 +85,7 @@ export default function RunCard({ run }: { run: Run }) {
                 (right
                   ? "You called it. One hour back. "
                   : `You called “${CALLS.find((c) => c.id === run.call)!.label.toLowerCase()}”. `)}
-              {!r.kept && "Not better in public, so you went back."}
+              {!r.kept && "You slipped. Your last best model held the rope."}
               {r.kept && level === "none" && "Barely moved. That may just be noise."}
             </p>
           </>

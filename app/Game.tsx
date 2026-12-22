@@ -10,7 +10,7 @@ import { applyIdea, START, type Config } from "../lib/model.ts";
 import { describe, isFeature, toCode, type Idea } from "../lib/ops.ts";
 import type { TheoryResponse } from "../lib/theory.ts";
 import Errors from "./Errors.tsx";
-import Mountain from "./Mountain.tsx";
+import Mountain, { SLIP_MS, TUMBLE_MS } from "./Mountain.tsx";
 import RunCard, { playTime, type Run } from "./RunCard.tsx";
 import Settings from "./Settings.tsx";
 import { useTrainer } from "./useTrainer.ts";
@@ -62,6 +62,7 @@ export default function Game() {
   const [deck, setDeck] = useState<Card[]>(DECK.slice());
   const [hints, setHints] = useState<string[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
+  const [final, setFinal] = useState(false);
   const runs = useRef(0);
   const box = useRef<HTMLTextAreaElement>(null);
   const desk = useRef<HTMLDivElement>(null);
@@ -103,8 +104,8 @@ export default function Game() {
       setBusy(false);
       return false;
     }
-    // Let the curve finish drawing before the score lands.
-    await wait(Math.max(0, playTime(points) - (performance.now() - began)));
+    // Let the curve finish drawing, then hold for a beat before the score lands.
+    await wait(Math.max(0, playTime(points) - (performance.now() - began)) + 350);
     const delta = out.score - best;
     const kept = delta > 0;
     const hours = a.hours - (a.call && a.call === levelOf(delta) ? 1 : 0);
@@ -122,7 +123,7 @@ export default function Game() {
       setGuesses(out.guesses);
       setLeans(out.leans);
     } else {
-      await wait(1100);
+      await wait(SLIP_MS);
       setHeading(best);
     }
     setBusy(false);
@@ -212,7 +213,9 @@ export default function Game() {
     setBusy(true);
     setNote("Opening the private leaderboard…");
     const [privateScore] = await Promise.all([reveal(finalCfg), wait(1500)]);
+    setFinal(true);
     setHeading(privateScore);
+    if (privateScore < publicScore) await wait(TUMBLE_MS);
     setEnding({ publicScore, privateScore, cv });
     setNote("");
     setBusy(false);
@@ -237,6 +240,7 @@ export default function Game() {
     setDeck(shuffle(DECK));
     setHints([]);
     setEnding(null);
+    setFinal(false);
   }
 
   const shownScore = ending ? ending.privateScore : best;
@@ -249,6 +253,8 @@ export default function Game() {
           heading={heading}
           attempts={log.filter((l) => l.score > WALL_AT).map((l) => l.score)}
           hoursUsed={used}
+          reaching={atWall && run !== null && !run.result}
+          final={final}
           zoomed={atWall && best > WALL_AT}
         />
         <dl className={isDay(used) ? "hud day" : "hud"}>
@@ -497,6 +503,7 @@ function End({
   const called = log.filter((l) => l.call);
   const right = called.filter((l) => l.call === levelOf(l.delta)).length;
   const found = PATTERNS.filter((p) => ops.some(p.found)).length;
+  const slips = log.filter((l) => !l.kept).length;
   return (
     <div className="end">
       <h1>{won ? "You broke through" : fell ? "You fell off the top 5" : "Stuck at 0.88"}</h1>
@@ -538,7 +545,8 @@ function End({
       </table>
       <p>
         You found {found} of 3 hidden patterns.
-        {called.length > 0 && ` You called ${right} of ${called.length} ideas right.`}{" "}
+        {called.length > 0 && ` You called ${right} of ${called.length} ideas right.`}
+        {slips > 0 && ` You slipped ${slips === 1 ? "once" : `${slips} times`}.`}{" "}
         {won
           ? "Next time you’re stuck in a real competition, plot your errors by every column before you tune anything."
           : "The model wasn’t too small. It was missing something you could see in its mistakes."}

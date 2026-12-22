@@ -9,6 +9,8 @@ You have 48 in-game hours to reach the top 5 of a competition that predicts whic
 - **Ask the forum.** Try 18 suggestions people really make, from pseudo-labelling to blending a neural net. Some help, some hurt.
 - **Type your own idea** in plain words, then call how much it will help. Your call runs it. Call it right and you get an hour back.
 
+When an idea makes the model worse, you fall to the score it really got and your last best model holds the rope. The private leaderboard at the end has no rope.
+
 ## What is real
 
 - **The training.** Logistic regression, gradient-boosted trees, a random forest and a small neural network are written from scratch in TypeScript and train in a web worker in your browser (`lib/model.ts`).

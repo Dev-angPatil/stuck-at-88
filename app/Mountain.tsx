@@ -9,7 +9,56 @@ type Props = {
   attempts: number[];
   hoursUsed: number;
   zoomed: boolean;
+  /** Training is running, so the climber is reaching for the next hold. */
+  reaching: boolean;
+  /** The private leaderboard. There is no rope for this one. */
+  final: boolean;
 };
+
+/** How long the falls take, so the game can wait for them. */
+export const SLIP_MS = 1500;
+export const TUMBLE_MS = 3000;
+
+type Fall = {
+  /** Scores passed on the way down, evenly spaced along the ground. */
+  path: number[];
+  t: number;
+  /** Seconds until the rope catches or the ground does. */
+  T: number;
+  roped: boolean;
+  px: number;
+  lift: number;
+  /** Extra drop so that even a tiny loss is a visible slip. */
+  sag: number;
+  hops: number;
+  turns: number;
+  /** Ends flat on the ground. On the sheer wall the climber grabs the rock instead. */
+  flat: boolean;
+  landed: number;
+};
+/** Walk the mountain from one score down to another in equal steps on screen. */
+function pathDown(from: number, to: number, W: number, H: number): { path: number[]; px: number } {
+  const n = 240;
+  const at: number[] = [0];
+  const score = (i: number) => from + ((to - from) * i) / n;
+  let [x0, s0] = standAt(from);
+  for (let i = 1; i <= n; i++) {
+    const [x, s] = standAt(score(i));
+    at.push(at[i - 1] + Math.hypot(((x - x0) / (CLOSE.x1 - CLOSE.x0)) * W, ((s - s0) / (CLOSE.s1 - CLOSE.s0)) * H));
+    [x0, s0] = [x, s];
+  }
+  const px = at[n];
+  const path: number[] = [];
+  let i = 0;
+  for (let k = 0; k <= 80; k++) {
+    const want = (px * k) / 80;
+    while (i < n - 1 && at[i + 1] < want) i++;
+    path.push(score(i + Math.min(1, (want - at[i]) / (at[i + 1] - at[i] || 1))));
+  }
+  path[80] = to;
+  return { path, px };
+}
+type Bit = { x: number; y: number; vx: number; vy: number; r: number; age: number; life: number; dust: boolean };
 
 type Pt = [number, number];
 type RGB = [number, number, number];
@@ -101,6 +150,27 @@ export default function Mountain(props: Props) {
     let arrived = zoom > 0;
     let last = performance.now();
     let frame = 0;
+    let goal = shown;
+    let fall: Fall | null = null;
+    let lift = 0;
+    let sag = 0;
+    let quake = 0;
+    /** Climbing back up the rope after a slip. */
+    let tied = false;
+    let bits: Bit[] = [];
+    const scatter = (x: number, y: number, n: number, dust: boolean) => {
+      for (let i = 0; i < n; i++)
+        bits.push({
+          x: x + (Math.random() - 0.5) * 14,
+          y: y + (Math.random() - 0.5) * 6,
+          vx: (Math.random() - 0.65) * (dust ? 90 : 150),
+          vy: (Math.random() - 0.7) * (dust ? 60 : 170),
+          r: dust ? 4 + Math.random() * 6 : 1.4 + Math.random() * 2.6,
+          age: 0,
+          life: dust ? 0.5 + Math.random() * 0.4 : 1.3,
+          dust,
+        });
+    };
     const backdrop = document.createElement("canvas");
     const g = backdrop.getContext("2d")!;
     let drawnKey = "";
@@ -112,8 +182,72 @@ export default function Mountain(props: Props) {
       const ease = (rate: number) => (still ? 1 : 1 - Math.exp(-rate * dt));
 
       const before = shown;
-      shown += (p.heading - shown) * ease(3.2);
-      if (Math.abs(p.heading - shown) < 0.000004) shown = p.heading;
+      const tallNow = canvas.clientHeight < 520 ? canvas.clientHeight - 64 : canvas.clientHeight;
+      if (p.heading !== goal) {
+        goal = p.heading;
+        tied = Boolean(fall?.roped) && goal > shown;
+        fall = null;
+        if (goal < shown - 1e-7 && goal > 0.5 && !still && zoom > 0.5) {
+          const { path, px } = pathDown(shown, goal, canvas.clientWidth, tallNow);
+          const roped = !p.final;
+          const extra = roped ? Math.max(0, 42 - px) : 0;
+          const T = roped
+            ? Math.min(0.85, Math.max(0.26, Math.sqrt((2 * (px + extra + lift)) / 2400)))
+            : Math.min(1.9, 0.5 + px / 360);
+          const big = !roped && px > 60;
+          fall = {
+            path, t: 0, T, roped, px, lift, sag: extra,
+            hops: big ? Math.min(6, Math.max(2, Math.round(px / 80))) : 1,
+            turns: big ? Math.max(1, Math.round(px / 130)) : 0,
+            flat: big && (goal < 0.8804 || (goal > 0.9099 && goal < 0.9107)),
+            landed: 0,
+          };
+        }
+      }
+      // How the climber is posed this frame: sideways shift, hop height, rotation, limbs.
+      let dx = 0;
+      let dy = 0;
+      let turn = 0;
+      let flail = 0;
+      let slack = 1;
+      let thud = 0;
+      if (fall) {
+        fall.t += dt;
+        const { T, px } = fall;
+        const k = Math.min(1, fall.t / T) ** (fall.roped ? 2 : 1.5);
+        const after = Math.max(0, fall.t - T);
+        const step = Math.min(79, Math.floor(k * 80));
+        shown = fall.path[step] + (fall.path[step + 1] - fall.path[step]) * (k * 80 - step);
+        lift = fall.lift * (1 - k);
+        sag = fall.sag * k;
+        if (fall.roped) {
+          const out = 18 + Math.min(px, 160) * 0.2;
+          dx = after ? -out * Math.cos(after * 6.8) * Math.exp(-2.8 * after) : -out * Math.sin((k * Math.PI) / 2);
+          dy = after ? 15 * Math.sin(after * 13) * Math.exp(-5 * after) : 0;
+          turn = after ? -1.45 * Math.cos(after * 5) * Math.exp(-4.2 * after) : -1.45 * k;
+          flail = after ? Math.exp(-4 * after) : Math.min(1, fall.t / 0.08);
+          slack = 1 - k;
+          // Once when the rope goes tight, once when the climber swings back into the wall.
+          if (after > 0 && fall.landed < 1) thud = 1;
+          else if (after > 0.23 && fall.landed < 2) thud = 2;
+        } else {
+          const beat = (fall.t / T) * fall.hops;
+          const end = -Math.PI * 2 * fall.turns - (fall.flat ? Math.PI / 2 : 0);
+          const up = Math.min(1, Math.max(0, (after - 0.55) / 0.45));
+          dy = after ? 0 : -Math.abs(Math.sin(beat * Math.PI)) * Math.min(30, 8 + px * 0.08) * (1 - k * 0.6);
+          turn = after ? (fall.flat ? (-Math.PI / 2) * (1 - up * up * (3 - 2 * up)) : 0) : end ? end * k : -0.45 * Math.sin(k * Math.PI);
+          flail = after ? 0 : 1;
+          if (Math.floor(beat) > fall.landed && fall.landed < fall.hops) thud = 1;
+        }
+        if (thud) fall.landed = fall.roped ? thud : fall.landed + 1;
+      } else {
+        shown += (goal - shown) * ease(3.2);
+        if (Math.abs(goal - shown) < 0.000004) shown = goal;
+        lift += ((p.reaching && zoom > 0.5 ? 15 : 0) - lift) * ease(3.5);
+        sag += -sag * ease(3.2);
+        if (sag < 0.3) sag = 0;
+        if (sag === 0 && Math.abs(goal - shown) < 0.00003) tied = false;
+      }
       clock += (p.hoursUsed - clock) * ease(1.6);
       // Hold the wide view until the climber gets there, then reveal the wall.
       arrived = p.zoomed && (arrived || shown > 0.866);
@@ -142,6 +276,9 @@ export default function Mountain(props: Props) {
       const [wx, ws] = standAt(shown);
       s0 += z * Math.max(0, ws - (s0 + (H < 520 ? 0.5 : 0.66) * ss));
       x0 += z * Math.max(0, wx - (x0 + 0.74 * sx));
+      // And follow a long fall down.
+      s0 -= z * Math.max(0, s0 + 0.09 * ss - ws);
+      x0 -= z * Math.max(0, x0 + 0.1 * sx - wx);
       const X = (x: number) => ((x - x0) / sx) * W;
       // On short screens, keep the summit clear of the rank and time.
       const tall = H < 520 ? H - 64 : H;
@@ -282,7 +419,11 @@ export default function Mountain(props: Props) {
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(backdrop, 0, 0);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      quake *= Math.exp(-9 * dt);
+      const jx = quake > 0.2 ? Math.sin(now / 11) * quake : 0;
+      const jy = quake > 0.2 ? Math.cos(now / 14) * quake : 0;
+      if (jx || jy) ctx.drawImage(backdrop, jx * dpr, jy * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, jx * dpr, jy * dpr);
 
       // Flag
       const [fx, fs] = standAt(0.9102);
@@ -347,24 +488,69 @@ export default function Mountain(props: Props) {
 
       // Climber
       const [cx0, cs] = standAt(shown);
-      const cx = X(cx0) - 3 * z;
-      const cy = Y(cs) + 1;
+      const u = 1 + 0.35 * z;
+      const cx = X(cx0) - 3 * z + dx * u;
+      const cy = Y(cs) + 1 + sag + (dy - lift) * u;
+      if (fall && fall.t - dt <= 0) scatter(cx, cy, 9, false);
+      if (thud) {
+        scatter(cx + 5, cy - 4, 7, true);
+        scatter(cx + 5, cy - 4, 4, false);
+        quake = Math.max(quake, Math.min(7, 2 + fall!.px * 0.02));
+      }
+
+      // Pebbles and dust
+      bits = bits.filter((b) => (b.age += dt) < b.life);
+      for (const b of bits) {
+        if (!b.dust) b.vy += 900 * dt;
+        else b.vx *= Math.exp(-3 * dt);
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        const left = 1 - b.age / b.life;
+        ctx.fillStyle = b.dust ? `rgba(232,238,245,${0.55 * left})` : css(mix(rockTop, [226, 234, 250], 0.45), Math.min(1, left * 2));
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.dust ? b.r * (1.6 - left * 0.6) : b.r, 0, 7);
+        ctx.fill();
+      }
+
+      // The rope is tied to the best model so far
+      if (tied || fall?.roped) {
+        const ax = X(standAt(p.best)[0]) + 3;
+        const ay = Y(p.best) - 20;
+        const wy = cy - 17 * u;
+        const bow = 10 + slack * 34;
+        ctx.strokeStyle = "#fff4dc";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.quadraticCurveTo((ax + cx) / 2 - (slack > 0.02 ? bow : 0), (ay + wy) / 2 + slack * 18, cx, wy);
+        ctx.stroke();
+        ctx.fillStyle = "#fff4dc";
+        ctx.beginPath();
+        ctx.arc(ax, ay, 4, 0, 7);
+        ctx.fill();
+      }
+
       const speed = Math.abs(shown - before);
-      const moving = speed > ss * 0.00006;
+      const moving = !fall && speed > ss * 0.00006;
       if (moving) walk += dt * 11;
       const swing = moving ? Math.sin(walk) : 0.35;
-      const u = 1 + 0.35 * z;
+      const reach = fall ? 0 : lift / 15;
+      const shiver = reach > 0.6 ? Math.sin(now / 38) * 0.7 : 0;
       ctx.save();
-      ctx.translate(cx, cy);
+      ctx.translate(cx + shiver, cy);
       ctx.scale(u, u);
+      ctx.translate(0, -16);
+      ctx.rotate(turn);
+      ctx.translate(0, 16);
       ctx.lineCap = "round";
+      const kick = Math.sin(now / 62) * flail;
       ctx.strokeStyle = "#16203a";
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(0, -13);
-      ctx.lineTo(swing * 6, 0);
+      ctx.lineTo(swing * 6 * (1 - flail) + flail * (7 + kick * 3), -flail * (3 + kick * 3));
       ctx.moveTo(0, -13);
-      ctx.lineTo(-swing * 6, 0);
+      ctx.lineTo(-swing * 6 * (1 - flail) - flail * (5 - kick * 3), -flail * (2 - kick * 3) + reach * 6);
       ctx.stroke();
       ctx.fillStyle = "#c2255c";
       ctx.beginPath();
@@ -379,7 +565,11 @@ export default function Mountain(props: Props) {
       ctx.lineWidth = 3.4;
       ctx.beginPath();
       ctx.moveTo(1, -22);
-      ctx.lineTo(9, -19 - swing * 4);
+      ctx.lineTo(9 + flail * 3, -19 - swing * 4 * (1 - reach) - reach * 21 - flail * (12 + kick * 5));
+      if (flail > 0.05) {
+        ctx.moveTo(1, -22);
+        ctx.lineTo(1 - flail * 10, -22 - flail * (11 - kick * 5));
+      }
       ctx.stroke();
       ctx.fillStyle = "#f6d2b0";
       ctx.beginPath();
@@ -396,7 +586,7 @@ export default function Mountain(props: Props) {
       ctx.font = `700 26px ${font}`;
       ctx.textBaseline = "middle";
       const tw = ctx.measureText("0.88888").width + 24;
-      let tx = cx - tw - 20;
+      let tx = cx - tw - 20 - Math.min(26, Math.abs(turn) * 18);
       if (tx < 70) tx = Math.min(cx + 24, W - tw - 12);
       const tY = Math.min(Math.max(cy - 62 * u, H < 520 ? 74 : 100), H - 56);
       ctx.fillStyle = "#ffb31a";
