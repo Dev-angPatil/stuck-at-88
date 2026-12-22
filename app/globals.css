@@ -42,7 +42,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .desk { min-height: 0; min-width: 0; }
 .desk.open { overflow: hidden auto; padding: 44px clamp(24px, 4vw, 64px) 64px; }
 .desk.open > * { max-width: 680px; }
-.desk.split { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; --pad: clamp(20px, 3vw, 44px); }
+.desk.split { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; --pad: clamp(20px, 3vw, 44px); }
 .desk.split > header { padding: 22px var(--pad) 0; border-bottom: 1px solid var(--line); }
 .body { overflow: hidden auto; padding: 18px var(--pad) 28px; }
 
@@ -87,7 +87,7 @@ polyline.valid { stroke: var(--early); }
 .curve i.valid { background: var(--early); }
 .nocurve { font-size: 15px; color: var(--soft); }
 
-.patterns { position: relative; display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 15px; white-space: nowrap; }
+.patterns { position: relative; display: flex; align-items: center; gap: 6px; font-size: 15px; white-space: nowrap; }
 .patterns i { width: 14px; height: 14px; transform: rotate(45deg) scale(0.8); border: 2px solid #8593ad; }
 .patterns .found { background: var(--you); border-color: var(--ink); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -99,7 +99,8 @@ polyline.valid { stroke: var(--early); }
 
 /* Where every idea is typed, called and run */
 .composer { padding: 14px var(--pad) 18px; background: var(--page); border-top: 1px solid var(--line); }
-.composer > label { font-size: 20px; font-weight: 700; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; }
+.ask label { font-size: 20px; font-weight: 700; }
 .composer textarea { margin-top: 8px; }
 .pins { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .pins li { padding: 3px 4px 3px 10px; background: var(--snow); border-radius: 6px; font-size: 15px; }
@@ -177,13 +178,22 @@ blockquote { margin: 16px 0 0; font-size: 19px; line-height: 1.4; }
 @media (max-width: 1240px) {
   .run { grid-template-columns: minmax(0, 1fr) 190px; }
 }
+/* Short laptop screens: the panel scrolls, the idea box stays put */
+@media (max-height: 820px) and (min-width: 861px) {
+  .desk.split { display: block; overflow: hidden auto; }
+  .desk.split > header { padding-top: 16px; }
+  .body { overflow: visible; }
+  .run { min-height: 176px; }
+  .composer { position: sticky; bottom: 0; padding-block: 10px 12px; }
+}
 @media (max-width: 860px) {
   body { font-size: 16px; }
   .game { grid-template-columns: minmax(0, 1fr); grid-template-rows: 44dvh minmax(0, 1fr); }
   .game.wall { grid-template-rows: 30dvh minmax(0, 1fr); }
   .desk.open { padding-top: 26px; }
   .views { flex-wrap: wrap; gap: 4px 18px; }
-  .patterns { margin-left: 0; }
+  .calls span { flex-basis: 100%; }
+  .calls button { flex: 1 1 auto; padding-inline: 10px; }
   .desk.split { display: block; overflow: hidden auto; }
   .body { overflow: visible; }
   .run { grid-template-columns: minmax(0, 1fr); gap: 12px; }

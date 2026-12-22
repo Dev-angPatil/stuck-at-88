@@ -136,8 +136,12 @@ export default function Mountain(props: Props) {
       const ss = span(WIDE.s1 - WIDE.s0, CLOSE.s1 - CLOSE.s0);
       const kx = (WIDE.x1 - WIDE.x0 - sx) / (WIDE.x1 - WIDE.x0 - (CLOSE.x1 - CLOSE.x0));
       const ks = (WIDE.s1 - WIDE.s0 - ss) / (WIDE.s1 - WIDE.s0 - (CLOSE.s1 - CLOSE.s0));
-      const x0 = WIDE.x0 + (CLOSE.x0 - WIDE.x0) * kx;
-      const s0 = WIDE.s0 + (CLOSE.s0 - WIDE.s0) * ks;
+      let x0 = WIDE.x0 + (CLOSE.x0 - WIDE.x0) * kx;
+      let s0 = WIDE.s0 + (CLOSE.s0 - WIDE.s0) * ks;
+      // Near the summit, follow the climber up.
+      const [wx, ws] = standAt(shown);
+      s0 += z * Math.max(0, ws - (s0 + (H < 520 ? 0.5 : 0.66) * ss));
+      x0 += z * Math.max(0, wx - (x0 + 0.74 * sx));
       const X = (x: number) => ((x - x0) / sx) * W;
       // On short screens, keep the summit clear of the rank and time.
       const tall = H < 520 ? H - 64 : H;
@@ -156,7 +160,7 @@ export default function Mountain(props: Props) {
       const atMark = climberX < 74 ? Math.round(climberY / 12) : -1;
 
       // The scenery is expensive, so it is only redrawn when the camera or the sky moves.
-      const key = [zoom.toFixed(4), clock.toFixed(2), W, H, dpr, atMark].join();
+      const key = [zoom.toFixed(4), s0.toFixed(5), x0.toFixed(4), clock.toFixed(2), W, H, dpr, atMark].join();
       if (key !== drawnKey) {
         drawnKey = key;
         backdrop.width = canvas.width;
@@ -394,7 +398,7 @@ export default function Mountain(props: Props) {
       const tw = ctx.measureText("0.88888").width + 24;
       let tx = cx - tw - 20;
       if (tx < 70) tx = Math.min(cx + 24, W - tw - 12);
-      const tY = Math.min(Math.max(cy - 62 * u, H < 520 ? 60 : 100), H - 56);
+      const tY = Math.min(Math.max(cy - 62 * u, H < 520 ? 74 : 100), H - 56);
       ctx.fillStyle = "#ffb31a";
       ctx.beginPath();
       ctx.roundRect(tx, tY, tw, 40, 7);

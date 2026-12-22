@@ -27,7 +27,7 @@ export type Config = {
 export const START: Config = {
   mix: {},
   encoding: "none",
-  trees: 60,
+  trees: 100,
   depth: 3,
   rate: 0.1,
   subsample: 0.8,

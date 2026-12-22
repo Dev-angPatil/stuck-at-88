@@ -21,9 +21,9 @@ export const RUSH: { name: string; note: string; hours: number; code: string; ne
   },
   {
     name: "Switch to boosted trees",
-    note: "60 trees, depth 3. What everyone on the forum uses",
+    note: "100 trees, depth 3. What everyone on the forum uses",
     hours: 2,
-    code: "model = LGBMClassifier(n_estimators=60, max_depth=3)",
+    code: "model = LGBMClassifier(n_estimators=100, max_depth=3)",
     next: (c) => ({ ...c, mix: { trees: 1 } }),
   },
   {
@@ -95,10 +95,9 @@ export const PATTERNS: { name: string; found: (op: Op) => boolean; hint: string 
   },
 ];
 
-export function nextHint(ops: Op[], seen: string[]): string {
-  const open = PATTERNS.filter((p) => !ops.some(p.found));
-  return (open.find((p) => !seen.includes(p.hint)) ?? open[0])?.hint ?? "Nothing left to say. Stop reading and submit.";
-}
+/** A hint for a pattern still hidden, or nothing once they have all been given. */
+export const nextHint = (ops: Op[], seen: string[]) =>
+  PATTERNS.find((p) => !ops.some(p.found) && !seen.includes(p.hint))?.hint;
 
 export const fmt = (s: number) => s.toFixed(5);
 export const fmtDelta = (d: number) =>

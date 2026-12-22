@@ -64,6 +64,7 @@ export default function Game() {
   const [ending, setEnding] = useState<Ending | null>(null);
   const runs = useRef(0);
   const box = useRef<HTMLTextAreaElement>(null);
+  const desk = useRef<HTMLDivElement>(null);
 
   const atWall = stage >= RUSH.length;
   const left = HOURS - used;
@@ -83,6 +84,8 @@ export default function Game() {
     let points = 0;
     const patch = (f: (r: Run) => Partial<Run>) => setRun((r) => (r?.id === id ? { ...r, ...f(r) } : r));
     setRun({ id, name: a.name, code: a.code, reply: a.reply, call: a.call, offline: a.offline, progress: 0, curve: [] });
+    // Small screens scroll as one page, so bring the result into view.
+    desk.current?.scrollTo({ top: 0, behavior: "smooth" });
     const began = performance.now();
     let out;
     try {
@@ -107,7 +110,7 @@ export default function Game() {
     const hours = a.hours - (a.call && a.call === levelOf(delta) ? 1 : 0);
     const before = PATTERNS.filter((p) => cfg.ops.some(p.found));
     const pattern =
-      kept && delta >= 0.003 ? PATTERNS.find((p) => a.trial.ops.some(p.found) && !before.includes(p))?.name : undefined;
+      kept ? PATTERNS.find((p) => a.trial.ops.some(p.found) && !before.includes(p))?.name : undefined;
     patch(() => ({ progress: 1, result: { score: out.score, delta, cv: out.cv, spread: out.spread, kept, pattern } }));
     setUsed((h) => h + hours);
     setHeading(out.score);
@@ -199,7 +202,8 @@ export default function Game() {
 
   function askHint() {
     const h = nextHint(cfg.ops, hints);
-    setHints((l) => (l.includes(h) ? l : [h, ...l]));
+    if (!h) return;
+    setHints((l) => [h, ...l]);
     setUsed((u) => u + HINT_HOURS);
     if (left - HINT_HOURS < SETTINGS_HOURS) finish(cfg, best, bestCv);
   }
@@ -291,7 +295,7 @@ export default function Game() {
           </div>
         </div>
       ) : (
-        <div className="desk split">
+        <div className="desk split" ref={desk}>
           <header>
             {run && <RunCard run={run} />}
             <nav className="views" aria-label="Ways to improve">
@@ -307,13 +311,6 @@ export default function Game() {
                   {label}
                 </button>
               ))}
-              <p className="patterns" title={PATTERNS.map((p) => (cfg.ops.some(p.found) ? p.name : "Still hidden")).join(", ")}>
-                Patterns found
-                {PATTERNS.map((p, i) => (
-                  <i key={i} className={cfg.ops.some(p.found) ? "found" : ""} />
-                ))}
-                <span className="sr">{PATTERNS.filter((p) => cfg.ops.some(p.found)).length} of 3</span>
-              </p>
             </nav>
           </header>
 
@@ -359,9 +356,13 @@ export default function Game() {
                       Show other ideas
                     </button>
                   )}
-                  <button className="plain" disabled={busy || left < HINT_HOURS} onClick={askHint}>
-                    Ask someone in the top 5 for a hint <span className="cost">{hoursText(HINT_HOURS)}</span>
-                  </button>
+                  {nextHint(cfg.ops, hints) ? (
+                    <button className="plain" disabled={busy || left < HINT_HOURS} onClick={askHint}>
+                      Ask someone in the top 5 for a hint <span className="cost">{hoursText(HINT_HOURS)}</span>
+                    </button>
+                  ) : (
+                    <p className="quiet">The top 5 have no more hints for you.</p>
+                  )}
                 </div>
                 {hints.map((h) => (
                   <blockquote key={h}>{h}</blockquote>
@@ -403,7 +404,16 @@ export default function Game() {
               e.preventDefault();
             }}
           >
-            <label htmlFor="idea">What is the model missing?</label>
+            <div className="ask">
+              <label htmlFor="idea">What is the model missing?</label>
+              <p className="patterns" title={PATTERNS.map((p) => (cfg.ops.some(p.found) ? p.name : "Still hidden")).join(", ")}>
+                Patterns found
+                {PATTERNS.map((p, i) => (
+                  <i key={i} className={cfg.ops.some(p.found) ? "found" : ""} />
+                ))}
+                <span className="sr">{PATTERNS.filter((p) => cfg.ops.some(p.found)).length} of 3</span>
+              </p>
+            </div>
             {evidence.length > 0 && (
               <ul className="pins">
                 {evidence.map((e) => (
@@ -429,7 +439,13 @@ export default function Game() {
               }}
             />
             <div className="calls" role="group" aria-label="Call how much it will help, and run it">
-              <span>{text.trim().length >= 3 ? "How much will it help? Your call runs it." : `Each idea takes ${hoursText(IDEA_HOURS)}. Call it right and get one back.`}</span>
+              <span>
+                {left < IDEA_HOURS
+                  ? "Not enough time for another idea. Train new settings, or stop from the notebook."
+                  : text.trim().length >= 3
+                    ? "How much will it help? Your call runs it."
+                    : `Each idea takes ${hoursText(IDEA_HOURS)}. Call it right and get one back.`}
+              </span>
               {CALLS.map((c) => (
                 <button key={c.id} type="button" disabled={!ready} onClick={() => runIdea(c.id)}>
                   {c.label}
