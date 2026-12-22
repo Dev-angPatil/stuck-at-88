@@ -1,196 +1,244 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { makeData } from "../lib/data.ts";
+import { useMemo, useRef, useState } from "react";
+import { makeData, N_TRAIN } from "../lib/data.ts";
+import { DECK, type Card } from "../lib/deck.ts";
 import {
-  applyMove,
-  fmt,
-  fmtDelta,
-  forumPost,
-  FORUM_HOURS,
-  GRIND,
-  HOURS,
-  hoursText,
-  rankOf,
-  RUSH,
-  TARGET,
-  TEAMS,
-  THEORY_HOURS,
-  WALL_AT,
-  type Move,
+  CALLS, fmt, fmtDelta, HINT_HOURS, HOURS, hoursText, IDEA_HOURS, levelOf, nextHint, PATTERNS, rankOf, RUSH,
+  SETTINGS_HOURS, TARGET, TEAMS, WALL_AT, type Call,
 } from "../lib/game.ts";
-import { START, type Config } from "../lib/model.ts";
-import { describeOp } from "../lib/ops.ts";
+import { applyIdea, START, type Config } from "../lib/model.ts";
+import { describe, isFeature, toCode, type Idea } from "../lib/ops.ts";
 import type { TheoryResponse } from "../lib/theory.ts";
-import type { Reply, Request } from "../lib/worker.ts";
 import Errors from "./Errors.tsx";
 import Mountain from "./Mountain.tsx";
+import RunCard, { playTime, type Run } from "./RunCard.tsx";
+import Settings from "./Settings.tsx";
+import { useTrainer } from "./useTrainer.ts";
 
 type Entry = {
-  kind: "rush" | "grind" | "theory";
+  kind: "rush" | "model" | "data";
   name: string;
   score: number;
+  cv: number;
   delta: number;
   kept: boolean;
   hours: number;
+  call?: Call;
 };
-
-type Ending = { publicScore: number; privateScore: number };
+type Ending = { publicScore: number; privateScore: number; cv: number };
+type View = "mistakes" | "settings" | "forum" | "notebook";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-function useTrainer() {
-  const worker = useRef<Worker | null>(null);
-  const waiting = useRef(new Map<number, (r: Reply) => void>());
-  const next = useRef(1);
-  const [progress, setProgress] = useState<number | null>(null);
-
-  useEffect(() => {
-    const w = new Worker(new URL("../lib/worker.ts", import.meta.url), { type: "module" });
-    w.onmessage = (e: MessageEvent<Reply>) => {
-      if (e.data.kind === "progress") return setProgress(e.data.done);
-      waiting.current.get(e.data.id)?.(e.data);
-      waiting.current.delete(e.data.id);
-    };
-    worker.current = w;
-    return () => w.terminate();
-  }, []);
-
-  const ask = useCallback((kind: Request["kind"], cfg: Config) => {
-    const id = next.current++;
-    return new Promise<Reply>((resolve) => {
-      waiting.current.set(id, resolve);
-      worker.current!.postMessage({ id, kind, cfg } satisfies Request);
-    });
-  }, []);
-
-  return { ask, progress, setProgress };
-}
+const shuffle = <T,>(a: readonly T[]) => {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+};
 
 export default function Game() {
   const rows = useMemo(() => makeData(), []);
-  const { ask, progress, setProgress } = useTrainer();
+  const late = useMemo(() => rows.slice(0, N_TRAIN).map((r) => r.late as number), [rows]);
+  const { train, reveal } = useTrainer(late);
 
   const [cfg, setCfg] = useState<Config>(START);
   const [best, setBest] = useState(0.5);
+  const [bestCv, setBestCv] = useState(0.5);
   const [heading, setHeading] = useState(0.5);
   const [used, setUsed] = useState(0);
+  const [stage, setStage] = useState(0);
   const [log, setLog] = useState<Entry[]>([]);
-  const [tries, setTries] = useState<Partial<Record<Move["id"], number>>>({});
-  const [busy, setBusy] = useState<string | null>(null);
+  const [run, setRun] = useState<Run | null>(null);
+  const [busy, setBusy] = useState(false);
   const [guesses, setGuesses] = useState<Float64Array | null>(null);
-  const [theory, setTheory] = useState("");
-  const [note, setNote] = useState<{ text: string; offline: boolean } | null>(null);
-  const [posts, setPosts] = useState<string[]>([]);
+  const [leans, setLeans] = useState<[string, number][]>([]);
+  const [view, setView] = useState<View>("mistakes");
+  const [text, setText] = useState("");
+  const [card, setCard] = useState<Card | null>(null);
+  const [evidence, setEvidence] = useState<string[]>([]);
+  const [note, setNote] = useState("");
+  const [deck, setDeck] = useState<Card[]>(DECK.slice());
+  const [hints, setHints] = useState<string[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
-  const desk = useRef<HTMLDivElement>(null);
+  const runs = useRef(0);
+  const box = useRef<HTMLTextAreaElement>(null);
 
-  const stage = RUSH.findIndex((m) => !tries[m.id]);
-  const atWall = stage === -1;
+  const atWall = stage >= RUSH.length;
   const left = HOURS - used;
-  const last = log[0];
 
-  async function attempt(kind: Entry["kind"], name: string, trial: Config, hours: number) {
-    setBusy(name);
-    setProgress(0);
-    const [reply] = await Promise.all([ask("run", trial), wait(700)]);
-    if (reply.kind !== "result") return;
-    const score = reply.value;
-    const kept = score > best;
-    setProgress(null);
+  async function attempt(a: {
+    kind: Entry["kind"];
+    name: string;
+    code: string;
+    trial: Config;
+    hours: number;
+    call?: Call;
+    reply?: string;
+    offline?: boolean;
+  }) {
+    setBusy(true);
+    const id = ++runs.current;
+    let points = 0;
+    const patch = (f: (r: Run) => Partial<Run>) => setRun((r) => (r?.id === id ? { ...r, ...f(r) } : r));
+    setRun({ id, name: a.name, code: a.code, reply: a.reply, call: a.call, offline: a.offline, progress: 0, curve: [] });
+    const began = performance.now();
+    let out;
+    try {
+      out = await train(
+        a.trial,
+        (progress) => patch(() => ({ progress })),
+        (p) => {
+          points++;
+          patch((r) => ({ curve: [...r.curve, p] }));
+        },
+      );
+    } catch {
+      setNote("Training stopped unexpectedly. Try that again. No hours spent.");
+      setRun(null);
+      setBusy(false);
+      return false;
+    }
+    // Let the curve finish drawing before the score lands.
+    await wait(Math.max(0, playTime(points) - (performance.now() - began)));
+    const delta = out.score - best;
+    const kept = delta > 0;
+    const hours = a.hours - (a.call && a.call === levelOf(delta) ? 1 : 0);
+    const before = PATTERNS.filter((p) => cfg.ops.some(p.found));
+    const pattern =
+      kept && delta >= 0.003 ? PATTERNS.find((p) => a.trial.ops.some(p.found) && !before.includes(p))?.name : undefined;
+    patch(() => ({ progress: 1, result: { score: out.score, delta, cv: out.cv, spread: out.spread, kept, pattern } }));
     setUsed((h) => h + hours);
-    setHeading(score);
-    setLog((l) => [{ kind, name, score, delta: score - best, kept, hours }, ...l]);
+    setHeading(out.score);
+    setLog((l) => [{ kind: a.kind, name: a.name, score: out.score, cv: out.cv, delta, kept, hours, call: a.call }, ...l]);
     if (kept) {
-      setBest(score);
-      setCfg(trial);
-      if (kind !== "rush" || trial.encodeText)
-        ask("guess", trial).then((g) => g.kind === "guesses" && setGuesses(g.value));
+      setBest(out.score);
+      setBestCv(out.cv);
+      setCfg(a.trial);
+      setGuesses(out.guesses);
+      setLeans(out.leans);
     } else {
-      await wait(1300);
+      await wait(1100);
       setHeading(best);
     }
-    setBusy(null);
-    if (left - hours < THEORY_HOURS) finish(kept ? trial : cfg, kept ? score : best);
+    setBusy(false);
+    if (left - hours < SETTINGS_HOURS) finish(kept ? a.trial : cfg, kept ? out.score : best, kept ? out.cv : bestCv);
+    return true;
   }
 
-  function play(move: Move) {
-    const nth = tries[move.id] ?? 0;
-    setTries((t) => ({ ...t, [move.id]: nth + 1 }));
-    setNote(null);
-    attempt(RUSH.includes(move) ? "rush" : "grind", move.name, applyMove(cfg, move.id, nth), move.hours);
+  async function rush() {
+    const m = RUSH[stage];
+    if (await attempt({ kind: "rush", name: m.name, code: m.code, trial: m.next(cfg), hours: m.hours })) setStage((s) => s + 1);
   }
 
-  async function testTheory(e: React.FormEvent) {
-    e.preventDefault();
-    const text = theory.trim();
-    if (text.length < 3 || busy) return;
-    setNote(null);
-    setBusy("Reading your theory");
-    try {
-      const res = await fetch("/api/theory", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ theory: text }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      const reading: TheoryResponse = await res.json();
-      const offline = reading.readBy === "offline";
-      if (!reading.testable || !reading.experiment) {
-        setNote({ text: `${reading.reply} No hours spent.`, offline });
-        setBusy(null);
+  async function runIdea(call: Call) {
+    const said = text.trim();
+    if (busy || said.length < 3 || left < IDEA_HOURS) return;
+    setNote("");
+    setBusy(true);
+    let idea: Idea;
+    let reply: string | undefined;
+    let offline = false;
+    if (card) idea = card.idea;
+    else {
+      setNote("Reading your idea…");
+      try {
+        const res = await fetch("/api/theory", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ theory: said, evidence }),
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        const reading: TheoryResponse = await res.json();
+        offline = reading.readBy === "offline";
+        if (!reading.testable || !reading.experiment) {
+          setNote(`${reading.reply} No hours spent.${offline ? " (The AI is offline, so a keyword matcher read this.)" : ""}`);
+          setBusy(false);
+          return;
+        }
+        idea = reading.experiment;
+        reply = reading.reply;
+      } catch {
+        setNote("Your idea didn’t reach the server. Check your connection and run it again. No hours spent.");
+        setBusy(false);
         return;
       }
-      const op = reading.experiment;
-      const built = describeOp(op);
-      if (cfg.ops.some((o) => describeOp(o) === built)) {
-        setNote({ text: `Your model already uses ${built}. No hours spent.`, offline });
-        setBusy(null);
-        return;
-      }
-      setNote({ text: `New column: ${built}.`, offline });
-      setTheory("");
-      await attempt("theory", `Theory: ${built}`, { ...cfg, ops: [...cfg.ops, op] }, THEORY_HOURS);
-    } catch {
-      setNote({ text: "Your theory didn’t reach the server. Check your connection and test it again. No hours spent.", offline: false });
-      setBusy(null);
     }
+    const name = describe(idea);
+    const trial = applyIdea(cfg, idea);
+    const dup = isFeature(idea) ? cfg.ops.some((o) => describe(o) === name) : JSON.stringify(trial) === JSON.stringify(cfg);
+    if (dup) {
+      setNote(`Your model already has that: ${name}. No hours spent.`);
+      setBusy(false);
+      return;
+    }
+    setNote("");
+    if (card) setDeck((d) => d.filter((c) => c.id !== card.id));
+    setText("");
+    setCard(null);
+    setEvidence([]);
+    await attempt({
+      kind: isFeature(idea) ? "data" : "model",
+      name: name[0].toUpperCase() + name.slice(1),
+      code: toCode(idea),
+      trial,
+      hours: IDEA_HOURS,
+      call,
+      reply,
+      offline,
+    });
   }
 
-  function readForum() {
-    const post = forumPost(cfg.ops, posts);
-    setPosts((p) => (p.includes(post) ? p : [post, ...p]));
-    setUsed((h) => h + FORUM_HOURS);
-    if (left - FORUM_HOURS < THEORY_HOURS) finish(cfg, best);
+  function takeCard(c: Card) {
+    setCard(c);
+    setText(c.says);
+    setNote("");
+    box.current?.focus({ preventScroll: true });
   }
 
-  async function finish(finalCfg: Config, publicScore: number) {
-    setBusy("Opening the private leaderboard");
-    const [reply] = await Promise.all([ask("reveal", finalCfg), wait(1600)]);
-    if (reply.kind !== "result") return;
-    setProgress(null);
-    setHeading(reply.value);
-    setEnding({ publicScore, privateScore: reply.value });
-    setBusy(null);
-    desk.current?.scrollTo({ top: 0 });
+  function askHint() {
+    const h = nextHint(cfg.ops, hints);
+    setHints((l) => (l.includes(h) ? l : [h, ...l]));
+    setUsed((u) => u + HINT_HOURS);
+    if (left - HINT_HOURS < SETTINGS_HOURS) finish(cfg, best, bestCv);
+  }
+
+  async function finish(finalCfg: Config, publicScore: number, cv: number) {
+    setBusy(true);
+    setNote("Opening the private leaderboard…");
+    const [privateScore] = await Promise.all([reveal(finalCfg), wait(1500)]);
+    setHeading(privateScore);
+    setEnding({ publicScore, privateScore, cv });
+    setNote("");
+    setBusy(false);
   }
 
   function restart() {
     setCfg(START);
     setBest(0.5);
+    setBestCv(0.5);
     setHeading(0.5);
     setUsed(0);
+    setStage(0);
     setLog([]);
-    setTries({});
+    setRun(null);
     setGuesses(null);
-    setTheory("");
-    setNote(null);
-    setPosts([]);
+    setLeans([]);
+    setView("mistakes");
+    setText("");
+    setCard(null);
+    setEvidence([]);
+    setNote("");
+    setDeck(shuffle(DECK));
+    setHints([]);
     setEnding(null);
   }
 
   const shownScore = ending ? ending.privateScore : best;
+  const ready = !busy && text.trim().length >= 3 && left >= IDEA_HOURS;
   return (
-    <main className="game">
+    <main className={atWall && !ending ? "game wall" : "game"}>
       <section className="scene" aria-label="Your climb">
         <Mountain
           best={shownScore}
@@ -215,111 +263,187 @@ export default function Game() {
         </dl>
       </section>
 
-      <div className="desk" ref={desk}>
-        {ending ? (
-          <End ending={ending} log={log} forum={posts.length} onRestart={restart} />
-        ) : !atWall ? (
+      {ending ? (
+        <div className="desk open">
+          <End ending={ending} log={log} hints={hints.length} ops={cfg.ops} onRestart={restart} />
+        </div>
+      ) : !atWall ? (
+        <div className="desk open">
           <div className="rush">
             <h1>Stuck at 0.88</h1>
-            <p className="lede">
-              You have 48 hours to reach the top 5 of a machine learning competition. The task: predict which food
-              orders will arrive late. The top 5 starts at 0.91.
-            </p>
-            <Last entry={last} />
-            <button className="go" disabled={!!busy} onClick={() => play(RUSH[stage])}>
+            {run ? (
+              <RunCard run={run} />
+            ) : (
+              <p className="lede">
+                Every Kaggle competition goes the same way for me. I fly to 0.88, then spend days on the next 0.03. You
+                have 48 hours to do better: predict which food orders arrive late, and reach the top 5 at 0.91.
+              </p>
+            )}
+            <button className="go" disabled={busy} onClick={rush}>
               <span>{RUSH[stage].name}</span>
               <span className="cost">{hoursText(RUSH[stage].hours)}</span>
             </button>
             <p className="quiet">{RUSH[stage].note}.</p>
-            <Training busy={busy} progress={progress} />
+            {!run && (
+              <p className="facts">3,000 orders to learn from, 3,000 hidden ones to be scored on. Metric: AUC, where 0.5 is guessing.</p>
+            )}
+            {note && <p className="note">{note}</p>}
           </div>
-        ) : (
-          <>
-            <section>
-              <h2>{best >= TARGET ? "You’re in the top 5, for now" : "Get to 0.91"}</h2>
-              <Last entry={last} />
-              <div className="moves">
-                {GRIND.map((m) => (
-                  <button key={m.id} disabled={!!busy || left < m.hours} onClick={() => play(m)}>
-                    <span>
-                      <b>{m.name}</b>
-                      <small>{m.note}</small>
-                    </span>
-                    <span className="cost">{hoursText(m.hours)}</span>
-                  </button>
+        </div>
+      ) : (
+        <div className="desk split">
+          <header>
+            {run && <RunCard run={run} />}
+            <nav className="views" aria-label="Ways to improve">
+              {(
+                [
+                  ["mistakes", "Study its mistakes"],
+                  ["settings", "Tune the model"],
+                  ["forum", "Ask the forum"],
+                  ["notebook", "Notebook"],
+                ] as const
+              ).map(([id, label]) => (
+                <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>
+                  {label}
+                </button>
+              ))}
+              <p className="patterns" title={PATTERNS.map((p) => (cfg.ops.some(p.found) ? p.name : "Still hidden")).join(", ")}>
+                Patterns found
+                {PATTERNS.map((p, i) => (
+                  <i key={i} className={cfg.ops.some(p.found) ? "found" : ""} />
                 ))}
-              </div>
-              <Training busy={busy} progress={progress} />
-            </section>
+                <span className="sr">{PATTERNS.filter((p) => cfg.ops.some(p.found)).length} of 3</span>
+              </p>
+            </nav>
+          </header>
 
-            <section>
-              <h2>Where your model is wrong</h2>
-              <Errors rows={rows} guesses={guesses} />
-            </section>
-
-            <section>
-              <form onSubmit={testTheory}>
-                <h2>
-                  <label htmlFor="theory">What is the model missing?</label>
-                </h2>
-                <p className="quiet">
-                  Say it in your own words. It gets built as a new column, and your model retrains with it. Day 1 is a
-                  Monday.
-                </p>
-                <textarea
-                  id="theory"
-                  rows={3}
-                  maxLength={300}
-                  value={theory}
-                  placeholder="I think orders run late when…"
-                  onChange={(e) => setTheory(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
-                  }}
-                />
+          <div className="body" key={view}>
+            {view === "mistakes" && (
+              <Errors
+                rows={rows}
+                guesses={guesses}
+                onPin={(e) => {
+                  setEvidence((l) => (l.includes(e) ? l : [...l.slice(-1), e]));
+                  setCard(null);
+                  box.current?.focus({ preventScroll: true });
+                }}
+              />
+            )}
+            {view === "settings" && (
+              <Settings
+                key={JSON.stringify(cfg)}
+                cfg={cfg}
+                leans={leans}
+                disabled={busy || left < SETTINGS_HOURS}
+                onTrain={(next) =>
+                  attempt({ kind: "model", name: "New settings", code: settingsCode(next), trial: next, hours: SETTINGS_HOURS })
+                }
+              />
+            )}
+            {view === "forum" && (
+              <div>
+                <p className="quiet">Everyone has a trick that works every time. Pick one and call how much it helps you.</p>
+                <ul className="deck">
+                  {deck.slice(0, 5).map((c) => (
+                    <li key={c.id}>
+                      <button aria-pressed={card?.id === c.id} disabled={busy} onClick={() => takeCard(c)}>
+                        <small>{c.who}</small>
+                        {c.says}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
                 <div className="row">
-                  <button className="go" disabled={!!busy || theory.trim().length < 3}>
-                    <span>Test this theory</span>
-                    <span className="cost">{hoursText(THEORY_HOURS)}</span>
-                  </button>
-                  <button type="button" className="plain" disabled={!!busy || left < FORUM_HOURS} onClick={readForum}>
-                    Read the forum <span className="cost">{hoursText(FORUM_HOURS)}</span>
+                  {deck.length > 5 && (
+                    <button className="plain" onClick={() => setDeck((d) => [...d.slice(5), ...d.slice(0, 5)])}>
+                      Show other ideas
+                    </button>
+                  )}
+                  <button className="plain" disabled={busy || left < HINT_HOURS} onClick={askHint}>
+                    Ask someone in the top 5 for a hint <span className="cost">{hoursText(HINT_HOURS)}</span>
                   </button>
                 </div>
-              </form>
-              <div aria-live="polite">
-                {note && (
-                  <p className="note">
-                    {note.text}
-                    {note.offline && (
-                      <small>The AI is offline, so a simple keyword matcher read this. It understands less.</small>
-                    )}
-                  </p>
-                )}
-                {posts.map((p) => (
-                  <blockquote key={p}>{p}</blockquote>
+                {hints.map((h) => (
+                  <blockquote key={h}>{h}</blockquote>
                 ))}
               </div>
-            </section>
+            )}
+            {view === "notebook" && (
+              <div>
+                <table className="log">
+                  <thead>
+                    <tr>
+                      <th>Attempt</th>
+                      <th className="n">CV</th>
+                      <th className="n">Public</th>
+                      <th className="n">Change</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {log.map((l, i) => (
+                      <tr key={log.length - i} className={l.kept ? "kept" : ""}>
+                        <td>{l.name}</td>
+                        <td className="n">{l.cv.toFixed(4)}</td>
+                        <td className="n">{fmt(l.score)}</td>
+                        <td className="n">{fmtDelta(l.delta)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <button className="plain" disabled={busy} onClick={() => finish(cfg, best, bestCv)}>
+                  Stop here and see the private leaderboard
+                </button>
+              </div>
+            )}
+          </div>
 
-            <section>
-              <h2>Every attempt</h2>
-              <ol className="log">
-                {log.map((l, i) => (
-                  <li key={log.length - i} className={l.kept ? "kept" : ""}>
-                    <span>{l.name}</span>
-                    <span className="n">{fmt(l.score)}</span>
-                    <span className="n">{fmtDelta(l.delta)}</span>
+          <form
+            className="composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+            }}
+          >
+            <label htmlFor="idea">What is the model missing?</label>
+            {evidence.length > 0 && (
+              <ul className="pins">
+                {evidence.map((e) => (
+                  <li key={e}>
+                    {e}
+                    <button type="button" aria-label={`Unpin ${e}`} onClick={() => setEvidence((l) => l.filter((x) => x !== e))}>
+                      ×
+                    </button>
                   </li>
                 ))}
-              </ol>
-              <button className="plain" disabled={!!busy} onClick={() => finish(cfg, best)}>
-                Stop here and see the private leaderboard
-              </button>
-            </section>
-          </>
-        )}
-      </div>
+              </ul>
+            )}
+            <textarea
+              id="idea"
+              ref={box}
+              rows={2}
+              maxLength={300}
+              value={text}
+              placeholder="Orders run late when… Or any trick you know: blend a neural net, log the distance, drop a column"
+              onChange={(e) => {
+                setText(e.target.value);
+                setCard(null);
+              }}
+            />
+            <div className="calls" role="group" aria-label="Call how much it will help, and run it">
+              <span>{text.trim().length >= 3 ? "How much will it help? Your call runs it." : `Each idea takes ${hoursText(IDEA_HOURS)}. Call it right and get one back.`}</span>
+              {CALLS.map((c) => (
+                <button key={c.id} type="button" disabled={!ready} onClick={() => runIdea(c.id)}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            {note && (
+              <p className="note" role="status">
+                {note}
+              </p>
+            )}
+          </form>
+        </div>
+      )}
     </main>
   );
 }
@@ -329,55 +453,34 @@ const isDay = (used: number) => {
   return h >= 7 && h < 17.5;
 };
 
-function Last({ entry }: { entry?: Entry }) {
-  if (!entry) return null;
-  return (
-    <p className="last" aria-live="polite">
-      <strong className={entry.kept ? "up" : "down"}>{fmtDelta(entry.delta)}</strong>
-      <span>
-        {entry.name}. {hoursText(entry.hours)}.{entry.kept ? "" : " Not better, so you went back."}
-      </span>
-    </p>
-  );
-}
-
-function Training({ busy, progress }: { busy: string | null; progress: number | null }) {
-  return (
-    <div className="training" role="status">
-      {busy && (
-        <>
-          <span>{progress === null ? `${busy}…` : `Training: ${busy.toLowerCase()}`}</span>
-          <i style={{ transform: `scaleX(${progress ?? 0})` }} />
-        </>
-      )}
-    </div>
-  );
-}
+const settingsCode = (c: Config) =>
+  `LGBMClassifier(learning_rate=${c.rate}, n_estimators=${c.trees}, max_depth=${c.depth},\n  subsample=${c.subsample}, min_child_samples=${c.minChild}, reg_lambda=${c.l2})`;
 
 function End({
   ending,
   log,
-  forum,
+  hints,
+  ops,
   onRestart,
 }: {
   ending: Ending;
   log: Entry[];
-  forum: number;
+  hints: number;
+  ops: Config["ops"];
   onRestart: () => void;
 }) {
-  const { publicScore, privateScore } = ending;
+  const { publicScore, privateScore, cv } = ending;
   const won = privateScore >= TARGET;
   const fell = !won && publicScore >= TARGET;
   const total = (kind: Entry["kind"]) => {
     const of = log.filter((l) => l.kind === kind);
-    return {
-      hours: of.reduce((s, l) => s + l.hours, 0),
-      gain: of.filter((l) => l.kept).reduce((s, l) => s + l.delta, 0),
-      n: of.length,
-    };
+    return { hours: of.reduce((s, l) => s + l.hours, 0), gain: of.filter((l) => l.kept).reduce((s, l) => s + l.delta, 0) };
   };
-  const grind = total("grind");
-  const theory = total("theory");
+  const model = total("model");
+  const data = total("data");
+  const called = log.filter((l) => l.call);
+  const right = called.filter((l) => l.call === levelOf(l.delta)).length;
+  const found = PATTERNS.filter((p) => ops.some(p.found)).length;
   return (
     <div className="end">
       <h1>{won ? "You broke through" : fell ? "You fell off the top 5" : "Stuck at 0.88"}</h1>
@@ -385,7 +488,7 @@ function End({
         {won
           ? `The private leaderboard agrees: ${fmt(privateScore)}, rank ${rankOf(privateScore)}.`
           : fell
-            ? `You had ${fmt(publicScore)} in public. On data nobody had seen, it was ${fmt(privateScore)}, rank ${rankOf(privateScore)}.`
+            ? `You had ${fmt(publicScore)} in public. On data nobody had seen, it was ${fmt(privateScore)}, rank ${rankOf(privateScore)}. Your cross-validation had said ${cv.toFixed(4)} all along.`
             : `The private leaderboard says ${fmt(privateScore)}, rank ${rankOf(privateScore).toLocaleString("en")}. The top 5 needed 0.91.`}
       </p>
       <h2>Where your hours went</h2>
@@ -399,28 +502,30 @@ function End({
         </thead>
         <tbody>
           <tr>
-            <td>Tuning, blending, going bigger</td>
-            <td className="n">{grind.hours}</td>
-            <td className="n">{fmtDelta(grind.gain)}</td>
+            <td>Settings, blends and training tricks</td>
+            <td className="n">{model.hours}</td>
+            <td className="n">{fmtDelta(model.gain)}</td>
           </tr>
           <tr>
-            <td>Testing theories about the errors</td>
-            <td className="n">{theory.hours}</td>
-            <td className="n">{fmtDelta(theory.gain)}</td>
+            <td>New columns from ideas about the data</td>
+            <td className="n">{data.hours}</td>
+            <td className="n">{fmtDelta(data.gain)}</td>
           </tr>
-          {forum > 0 && (
+          {hints > 0 && (
             <tr>
-              <td>Reading the forum</td>
-              <td className="n">{forum * FORUM_HOURS}</td>
+              <td>Hints</td>
+              <td className="n">{hints * HINT_HOURS}</td>
               <td className="n">Ideas only</td>
             </tr>
           )}
         </tbody>
       </table>
       <p>
+        You found {found} of 3 hidden patterns.
+        {called.length > 0 && ` You called ${right} of ${called.length} ideas right.`}{" "}
         {won
-          ? "Next time you’re stuck in a real competition, do this first: plot your errors by every column before you tune anything."
-          : "The model wasn’t too small. It was missing something you could see in its mistakes. Look at those before you tune."}
+          ? "Next time you’re stuck in a real competition, plot your errors by every column before you tune anything."
+          : "The model wasn’t too small. It was missing something you could see in its mistakes."}
       </p>
       <button className="go" onClick={onRestart}>
         <span>Climb again</span>

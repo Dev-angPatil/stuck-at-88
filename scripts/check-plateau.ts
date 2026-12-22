@@ -15,10 +15,10 @@ const show = (name: string, cfg: Config) => {
 console.log("late rate", (rows.reduce((s, r) => s + r.late, 0) / rows.length).toFixed(3));
 console.log("experiment".padEnd(34), "public ", "private");
 show("sample submission", START);
-show("linear", { ...START, model: "linear" });
-const trees: Config = { ...START, model: "trees" };
+show("linear", { ...START, mix: { linear: 1 } });
+const trees: Config = { ...START, mix: { trees: 1 } };
 show("trees", trees);
-const enc: Config = { ...trees, encodeText: true };
+const enc: Config = { ...trees, encoding: "target" };
 show("+ text columns", enc);
 const tuned: Config = { ...enc, trees: 160, rate: 0.08 };
 show("+ more trees", tuned);

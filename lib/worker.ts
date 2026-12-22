@@ -1,34 +1,30 @@
 /// <reference lib="webworker" />
 // Trains off the main thread. Private scores stay in here until the reveal.
 import { makeData } from "./data.ts";
-import { honestGuesses, run, type Config } from "./model.ts";
+import { fold, run, type Config, type CurvePoint } from "./model.ts";
 
-export type Request =
-  | { id: number; kind: "run"; cfg: Config }
-  | { id: number; kind: "guess"; cfg: Config }
-  | { id: number; kind: "reveal"; cfg: Config };
+export type Job =
+  | { kind: "run"; cfg: Config }
+  | { kind: "fold"; cfg: Config; k: number }
+  | { kind: "reveal"; cfg: Config };
 
 export type Reply =
   | { id: number; kind: "progress"; done: number }
-  | { id: number; kind: "result"; value: number }
-  | { id: number; kind: "guesses"; value: Float64Array };
+  | { id: number; kind: "curve"; point: CurvePoint }
+  | { id: number; kind: "scored"; score: number; leans: [string, number][] }
+  | { id: number; kind: "folded"; guesses: Float64Array };
 
 const rows = makeData();
-const privateScores = new Map<string, number>();
 const post = (m: Reply) => self.postMessage(m);
 
-self.onmessage = (e: MessageEvent<Request>) => {
-  const { id, kind, cfg } = e.data;
-  const key = JSON.stringify(cfg);
-  if (kind === "guess") {
-    post({ id, kind: "guesses", value: honestGuesses(rows, cfg) });
-    return;
-  }
-  if (kind === "reveal" && privateScores.has(key)) {
-    post({ id, kind: "result", value: privateScores.get(key)! });
+self.onmessage = (e: MessageEvent<Job & { id: number }>) => {
+  const job = e.data;
+  const { id, cfg } = job;
+  if (job.kind === "fold") {
+    const onCurve = job.k === 0 ? (point: CurvePoint) => post({ id, kind: "curve", point }) : undefined;
+    post({ id, kind: "folded", guesses: fold(rows, cfg, job.k, onCurve) });
     return;
   }
   const r = run(rows, cfg, (done) => post({ id, kind: "progress", done }));
-  privateScores.set(key, r.privateScore);
-  post({ id, kind: "result", value: kind === "reveal" ? r.privateScore : r.publicScore });
+  post({ id, kind: "scored", score: job.kind === "reveal" ? r.privateScore : r.publicScore, leans: r.leans });
 };
