@@ -148,7 +148,7 @@ polyline.valid { stroke: var(--early); }
 rect.late { fill: var(--late); }
 rect.early { fill: var(--early); }
 rect.even { fill: var(--even); }
-.zero { stroke: var(--soft); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.zero { stroke: var(--soft); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
 .ends { display: flex; justify-content: space-between; margin-top: 4px; font-size: 14px; color: var(--soft); }
 .readout { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; min-height: 42px; align-items: center; margin-top: 4px; font-size: 16px; }
 i.late, i.early { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--late); margin-right: 3px; }
