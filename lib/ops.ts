@@ -74,7 +74,7 @@ export function problemWith(op: Op): string | null {
 }
 
 /** Turn an op into real feature columns, computed from inputs only (never `late`). */
-export function applyOp(op: Op, rows: Row[]): Float64Array {
+export function applyOp(op: Op, rows: Row[]): Float64Array<ArrayBuffer> {
   switch (op.op) {
     case "cycle": {
       const p = op.period;

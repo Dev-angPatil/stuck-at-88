@@ -79,7 +79,7 @@ function encodeText(rows: Row[], column: (typeof TEXT)[number], fit: number[]) {
   return out;
 }
 
-function features(rows: Row[], cfg: Config, fit: number[]): Float64Array[] {
+function features(rows: Row[], cfg: Config, fit: number[]): Float64Array<ArrayBuffer>[] {
   const cols = NUMERIC.map((c) => Float64Array.from(rows, (r) => r[c]));
   if (cfg.encodeText) for (const c of TEXT) cols.push(encodeText(rows, c, fit));
   for (const op of cfg.ops) cols.push(applyOp(op, rows));
